@@ -1,0 +1,1 @@
+{"description":"Solana CLMM LP planner & backtester — Long Tail hackathon, Trading & Financial Markets track. Data by CoinGecko.","engines":{"node":">=22"},"license":"MIT","name":"rangelab","private":true,"scripts":{"start":"node server.js","verify":"node verify.js"},"version":"0.1.0"}

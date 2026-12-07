@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RangeLab — Solana CLMM LP Planner &amp; Backtester</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header>
+  <h1>RangeLab</h1>
+  <p class="sub">Solana concentrated-liquidity (CLMM) LP planner &amp; backtester — pick a range,
+  see what it <em>would have</em> earned. Data by CoinGecko.</p>
+</header>
+
+<main>
+  <section class="card" id="pool-card">
+    <h2>1 · Pick a Solana pool</h2>
+    <div class="row">
+      <select id="preset"></select>
+      <button id="load-preset" type="button">Load pool</button>
+    </div>
+    <div class="row">
+      <input id="custom-pool" type="text" placeholder="Or paste a Solana pool address…" spellcheck="false">
+      <button id="load-custom" type="button">Load custom</button>
+    </div>
+    <div class="row">
+      <input id="search-q" type="text" placeholder="Search pools, e.g. SOL/USDC" spellcheck="false">
+      <button id="search-btn" type="button">Search</button>
+      <select id="search-results" hidden></select>
+      <button id="load-search" type="button" hidden>Load selected</button>
+    </div>
+    <div id="pool-info" class="pool-info">No pool loaded yet.</div>
+  </section>
+
+  <section class="card">
+    <h2>2 · Position parameters</h2>
+    <div class="grid">
+      <label>Capital (USD)
+        <input id="capital" type="number" min="10" step="100" value="10000">
+      </label>
+      <label>Range below entry price (%)
+        <input id="lower-pct" type="number" min="1" max="90" step="1" value="20">
+      </label>
+      <label>Range above entry price (%)
+        <input id="upper-pct" type="number" min="1" max="400" step="1" value="20">
+      </label>
+      <label>Backtest window
+        <select id="days">
+          <option value="30">30 days</option>
+          <option value="90" selected>90 days</option>
+          <option value="180">180 days</option>
+        </select>
+      </label>
+      <label>Fee tier
+        <select id="fee-tier">
+          <option value="0.0001">0.01%</option>
+          <option value="0.0005">0.05%</option>
+          <option value="0.0025" selected>0.25%</option>
+          <option value="0.003">0.30%</option>
+          <option value="0.01">1.00%</option>
+        </select>
+      </label>
+      <label>Liquidity share
+        <select id="share-mode">
+          <option value="auto" selected>Auto (from pool TVL)</option>
+          <option value="manual">Manual %</option>
+        </select>
+      </label>
+      <label id="share-pct-wrap" hidden>Your share of in-range liquidity (%)
+        <input id="share-pct" type="number" min="0.01" max="100" step="0.1" value="1">
+      </label>
+      <label>Assumed aggregate LP concentration (±%)
+        <input id="concentration-pct" type="number" min="1" max="90" step="1" value="20">
+      </label>
+    </div>
+    <p class="hint">Fee tier is not exposed by the public pool API — pick the tier of the
+    pool you would actually LP into (Orca Whirlpool SOL/USDC is commonly 0.30%).
+    Concentration tells the fee model how tightly other LPs cluster around the price;
+    tighter concentration means more active liquidity and a smaller fee share for you.</p>
+    <button id="run" type="button" class="primary">Run backtest</button>
+    <span id="status" class="status"></span>
+  </section>
+
+  <section class="card" id="results" hidden>
+    <h2>3 · Results <span id="result-meta" class="meta"></span></h2>
+    <div id="summary" class="cards"></div>
+    <h3>Equity curve — LP (with fees) vs HODL</h3>
+    <canvas id="chart" width="900" height="320"></canvas>
+    <div class="legend"><span class="sw lp"></span>LP equity (position + fees)
+      &nbsp;&nbsp;<span class="sw hodl"></span>HODL</div>
+    <h3>Range optimizer — same capital, same window, different widths</h3>
+    <table id="optimizer">
+      <thead><tr><th>Range</th><th>Net return</th><th>Fees earned</th>
+      <th>Impermanent loss</th><th>Time in range</th><th>Max drawdown</th></tr></thead>
+      <tbody></tbody>
+    </table>
+    <h3>Assumptions — read before trusting the numbers</h3>
+    <ul id="assumptions" class="assumptions"></ul>
+  </section>
+</main>
+
+<footer>
+  <p>Data by <a href="https://www.coingecko.com/" target="_blank" rel="noopener">CoinGecko</a>
+  (keyless public API; optional <code>COINGECKO_API_KEY</code> raises limits).
+  Past performance does not predict future returns. Not financial advice.</p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

@@ -304,6 +304,7 @@ const server = http.createServer(async (req, res) => {
       const L = liquidityForCapital(capital, P0, Pa, Pb);
       let share;
       let shareNote;
+      let poolLiquidity = 0;
       if (shareMode === 'manual' && sharePct > 0) {
         share = Math.min(1, sharePct / 100);
         shareNote = `Manual override: ${sharePct}% of in-range liquidity.`;
@@ -312,6 +313,7 @@ const server = http.createServer(async (req, res) => {
         // concentrated in a +/-concentrationPct% band around the current price.
         // A full-range estimate would overstate fee share ~10x (see clmm.js).
         const Lpool = poolLiquidityFromTvl(snap.reserveInUsd, snap.baseTokenPriceUsd || P0, concentrationPct);
+        poolLiquidity = Lpool;
         share = Lpool > 0 ? L / (L + Lpool) : 0;
         shareNote = `Auto from pool TVL: your L=${L.toFixed(1)} vs active pool L≈${Lpool.toFixed(0)} ` +
           `(TVL $${Math.round(snap.reserveInUsd || 0).toLocaleString('en-US')}, aggregate LPs assumed ` +
@@ -322,7 +324,12 @@ const server = http.createServer(async (req, res) => {
       const { summary, daily } = simulate({
         days: series, capital, lowerPa: Pa, upperPb: Pb, feeTier, share,
       });
-      const optimizer = optimizeRanges({ days: series, capital, feeTier, share });
+      // Optimizer: 42 width combinations; in auto mode each width recomputes
+      // its own share from its own L vs the pool's active L (see clmm.js).
+      // In manual mode the same user-set share applies to every width.
+      const { results: optimizer, meta: optimizerMeta } = optimizeRanges({
+        days: series, capital, feeTier, share, poolLiquidity,
+      });
       return sendJson(res, 200, {
         pool: snap,
         dataSource,
@@ -333,6 +340,7 @@ const server = http.createServer(async (req, res) => {
         },
         summary,
         optimizer,
+        optimizerMeta,
         daily: daily.map((d) => ({
           t: d.t, price: d.price, volume: d.volume, inRange: d.inRange,
           positionValue: d.positionValue, hodlValue: d.hodlValue,
@@ -349,6 +357,11 @@ const server = http.createServer(async (req, res) => {
           'Implied gross pool fee APR right now: ' + (impliedApr * 100).toFixed(0) +
             '% (24h volume x fee tier x 365 / TVL) — a sanity check on the fee environment.',
           'In-range status is judged on the daily close price.',
+          'Range optimizer tests 42 width combinations (down 2–60% x up 2–100%) and ' +
+            'recomputes your liquidity share for each width from the pool TVL: the same ' +
+            'capital buys more liquidity in a narrow range, so it earns a bigger fee ' +
+            'share while in range. In manual-share mode the same share is applied to ' +
+            'every width.',
           'Fees are assumed collected (not compounded) and added to equity.',
           'Past performance does not predict future returns. Not financial advice.',
         ],

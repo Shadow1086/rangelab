@@ -59,11 +59,15 @@ async function get(p, timeoutMs = 60000) {
     console.log(`HODL return : ${s.hodlReturnPct.toFixed(2)}% | LP vs HODL: ${s.vsHodlPct.toFixed(2)}%`);
     console.log(`time in range: ${s.timeInRangePct.toFixed(1)}% | max DD: ${s.maxDrawdownPct.toFixed(1)}%`);
     console.log(`share       : ${(s.share * 100).toFixed(4)}%`);
-    console.log('--- range optimizer (same capital/window) ---');
-    for (const o of bt.optimizer) {
+    console.log('--- range optimizer (same capital/window, best 8 of 42) ---');
+    for (const o of bt.optimizer.slice(0, 8)) {
       console.log(`  ${o.label.padEnd(18)} net ${o.netReturnPct.toFixed(2)}%  fees $${o.feesEarned.toFixed(2)}  ` +
-        `IL $${o.impermanentLoss.toFixed(2)}  in-range ${o.timeInRangePct.toFixed(0)}%`);
+        `IL $${o.impermanentLoss.toFixed(2)}  in-range ${o.timeInRangePct.toFixed(0)}%  ` +
+        `share ${(o.share * 100).toFixed(3)}%`);
     }
+    console.log(`optimizer meta: tested ${bt.optimizerMeta.tested} · mode ${bt.optimizerMeta.shareMode} · ` +
+      `best ${bt.optimizerMeta.best.label} ${bt.optimizerMeta.best.netReturnPct.toFixed(2)}% · ` +
+      `worst ${bt.optimizerMeta.worst.label} ${bt.optimizerMeta.worst.netReturnPct.toFixed(2)}%`);
     console.log('dataSource  :', bt.dataSource);
     console.log('daily rows  :', bt.daily.length);
 
@@ -72,7 +76,17 @@ async function get(p, timeoutMs = 60000) {
     assert(s.days >= 80, 'expected ~90 days of history');
     assert(Number.isFinite(s.netReturnPct), 'netReturnPct must be finite');
     assert(s.feesEarned >= 0, 'fees must be >= 0');
-    assert(bt.optimizer.length === 5, 'optimizer must test 5 ranges');
+    assert(bt.optimizer.length === 42, 'optimizer must test 42 ranges');
+    assert(bt.optimizerMeta.tested === 42, 'optimizer meta must report 42 tested');
+    assert(bt.optimizerMeta.shareMode === 'auto', 'default run must recompute share per width');
+    assert(bt.optimizerMeta.best.label === bt.optimizer[0].label, 'meta best must match first row');
+    // Regression test for the per-width share fix: the same capital buys more
+    // liquidity in a narrow range, so its fee share must be clearly larger
+    // than a wide range's. A constant share across widths would fail this.
+    const shares = bt.optimizer.map((o) => o.share);
+    assert(Math.max(...shares) > Math.min(...shares) * 2, 'per-width share must vary');
+    assert(bt.optimizer.every((o, i, a) => i === 0 || o.netReturnPct <= a[i - 1].netReturnPct),
+      'optimizer rows must be ranked best-first');
     assert(bt.daily.length === s.days, 'daily rows must match summary days');
     assert(bt.dataSource === 'pool-ohlcv', 'expected pool OHLCV as the data source');
     // Sanity band: a 90-day LP backtest on this pair must not print fantasy

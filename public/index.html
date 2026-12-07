@@ -90,11 +90,13 @@
     <div class="legend"><span class="sw lp"></span>LP equity (position + fees)
       &nbsp;&nbsp;<span class="sw hodl"></span>HODL</div>
     <h3>Range optimizer — same capital, same window, different widths</h3>
+    <p class="meta" id="optimizer-meta"></p>
     <table id="optimizer">
       <thead><tr><th>Range</th><th>Net return</th><th>Fees earned</th>
-      <th>Impermanent loss</th><th>Time in range</th><th>Max drawdown</th></tr></thead>
+      <th>Impermanent loss</th><th>Time in range</th><th>Max drawdown</th><th>Your share</th></tr></thead>
       <tbody></tbody>
     </table>
+    <p><button id="optimizer-toggle" type="button" hidden>Show all ranges</button></p>
     <h3>Assumptions — read before trusting the numbers</h3>
     <ul id="assumptions" class="assumptions"></ul>
   </section>

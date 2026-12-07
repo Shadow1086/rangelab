@@ -173,33 +173,56 @@ function simulate({ days, capital, lowerPa, upperPb, feeTier, share }) {
 }
 
 /**
- * Range optimizer: test preset widths around the entry price and rank by net return.
- * Widths are symmetric % bands; the last entry is a wide "almost full range" band.
+ * Range optimizer: sweep a grid of (lower %, upper %) bands around the entry
+ * price and rank them by net return.
+ *
+ * Each width recomputes YOUR liquidity share from its own L: the same capital
+ * buys more L in a narrow range, so it earns a bigger fee share while in
+ * range. Sharing one fixed share across widths (the old behaviour, 5 preset
+ * widths) biased the ranking toward wide ranges. When `poolLiquidity` is
+ * given (> 0), each width's share is L_width / (L_width + poolLiquidity);
+ * when it is absent or 0 (manual-share mode), every width uses the caller's
+ * fixed `share` instead.
+ *
+ * Grid: lower 2/5/10/20/40/60% x upper 2/5/10/20/40/60/100% = 42 combos.
+ * Returns { results, meta } with results ranked best-first.
  */
-function optimizeRanges({ days, capital, feeTier, share, tvlUsd }) {
+function optimizeRanges({ days, capital, feeTier, share, poolLiquidity }) {
   const P0 = days[0].close;
-  const bands = [
-    { label: '±5%', lower: P0 * 0.95, upper: P0 * 1.05 },
-    { label: '±10%', lower: P0 * 0.9, upper: P0 * 1.1 },
-    { label: '±20%', lower: P0 * 0.8, upper: P0 * 1.2 },
-    { label: '±40%', lower: P0 * 0.6, upper: P0 * 1.4 },
-    { label: 'Wide (±50% / x2)', lower: P0 * 0.5, upper: P0 * 2.0 },
-  ];
-  const results = bands.map((b) => {
-    const { summary } = simulate({ days, capital, lowerPa: b.lower, upperPb: b.upper, feeTier, share });
-    return {
-      label: b.label,
-      lower: b.lower,
-      upper: b.upper,
-      netReturnPct: summary.netReturnPct,
-      feesEarned: summary.feesEarned,
-      impermanentLoss: summary.impermanentLoss,
-      timeInRangePct: summary.timeInRangePct,
-      maxDrawdownPct: summary.maxDrawdownPct,
-    };
-  });
+  const lowers = [2, 5, 10, 20, 40, 60];
+  const uppers = [2, 5, 10, 20, 40, 60, 100];
+  const auto = poolLiquidity > 0;
+  const results = [];
+  for (const lo of lowers) {
+    for (const hi of uppers) {
+      const lower = P0 * (1 - lo / 100);
+      const upper = P0 * (1 + hi / 100);
+      const L = liquidityForCapital(capital, P0, lower, upper);
+      const wShare = auto ? L / (L + poolLiquidity) : share;
+      const { summary } = simulate({ days, capital, lowerPa: lower, upperPb: upper, feeTier, share: wShare });
+      results.push({
+        label: lo === hi ? `±${lo}%` : `-${lo}% / +${hi}%`,
+        lowerPct: lo,
+        upperPct: hi,
+        lower,
+        upper,
+        share: wShare,
+        netReturnPct: summary.netReturnPct,
+        feesEarned: summary.feesEarned,
+        impermanentLoss: summary.impermanentLoss,
+        timeInRangePct: summary.timeInRangePct,
+        maxDrawdownPct: summary.maxDrawdownPct,
+      });
+    }
+  }
   results.sort((a, b) => b.netReturnPct - a.netReturnPct);
-  return results;
+  const meta = {
+    tested: results.length,
+    shareMode: auto ? 'auto' : 'manual',
+    best: { label: results[0].label, netReturnPct: results[0].netReturnPct },
+    worst: { label: results[results.length - 1].label, netReturnPct: results[results.length - 1].netReturnPct },
+  };
+  return { results, meta };
 }
 
 module.exports = { amountsAtPrice, liquidityForCapital, poolLiquidityFromTvl, poolLiquidityFullRange, poolFeeApr, simulate, optimizeRanges };

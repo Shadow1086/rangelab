@@ -4,8 +4,8 @@
 
 Pick a real Solana liquidity pool, set a price range and capital, and see what that
 concentrated-liquidity position *would have* earned over the last 30/90/180 days —
-fees vs impermanent loss vs simply holding — plus a range optimizer that ranks five
-widths on the same history.
+fees vs impermanent loss vs simply holding — plus a range optimizer that sweeps
+42 width combinations on the same history and ranks them by net return.
 
 ## Quick start (no install, no key, no signup)
 
@@ -30,8 +30,14 @@ node verify.js          # starts the server, runs a 90-day Orca SOL/USDC backtes
    (`/networks/solana/pools/{address}/ohlcv/day`), simulated with exact CLMM math
    (Uniswap v3 / Orca Whirlpool formulas). Outputs: net return, fees earned
    (estimate), impermanent loss vs HODL, time in range, max drawdown, equity curve.
-4. **Range optimizer** — same capital and window, five widths (±5/10/20/40% + wide),
-   ranked by net return.
+4. **Range optimizer** — same capital and window, 42 width combinations
+   (down 2–60% × up 2–100%, including asymmetric ranges), ranked by net return.
+   Each width recomputes your liquidity share from its own L vs the pool's active
+   L: the same capital buys more liquidity in a narrow range, so it earns a bigger
+   fee share while in range. The table shows the best 8 with a toggle for all 42,
+   plus the best/worst summary. On the verified Orca SOL/USDC 90-day window the
+   best was an asymmetric −2%/+5% range at +120.0% net, and even the worst of the
+   42 widths returned +10.0%.
 
 ## Data & API keys
 

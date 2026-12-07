@@ -94,6 +94,29 @@ function drawChart(daily, capital) {
   line('equity', '#0f7a4d');
 }
 
+let lastOptimizer = null;
+let optimizerExpanded = false;
+
+function renderOptimizer() {
+  if (!lastOptimizer) return;
+  const { results, meta } = lastOptimizer;
+  const shown = optimizerExpanded ? results : results.slice(0, 8);
+  $('optimizer').querySelector('tbody').innerHTML = shown.map((o, i) =>
+    `<tr class="${i === 0 ? 'best' : ''}"><td>${o.label} ($${fmtNum(o.lower)} – $${fmtNum(o.upper)})</td>` +
+    `<td>${fmtPct(o.netReturnPct)}</td><td>${fmtUsd(o.feesEarned)}</td>` +
+    `<td>${fmtUsd(o.impermanentLoss)}</td><td>${o.timeInRangePct.toFixed(1)}%</td>` +
+    `<td>${o.maxDrawdownPct.toFixed(1)}%</td><td>${(o.share * 100).toFixed(3)}%</td></tr>`).join('');
+  $('optimizer-meta').textContent =
+    `Tested ${meta.tested} ranges · best ${meta.best.label} (${fmtPct(meta.best.netReturnPct)}) · ` +
+    `worst ${meta.worst.label} (${fmtPct(meta.worst.netReturnPct)}) · share ` +
+    (meta.shareMode === 'auto'
+      ? 'recomputed per width from pool TVL'
+      : 'manual override, same for all widths');
+  const toggle = $('optimizer-toggle');
+  toggle.hidden = results.length <= 8;
+  toggle.textContent = optimizerExpanded ? 'Show best 8' : `Show all ${results.length} ranges`;
+}
+
 function renderResults(data) {
   const s = data.summary;
   $('results').hidden = false;
@@ -120,11 +143,9 @@ function renderResults(data) {
   const daily = data.daily.map((d) => ({ ...d, t: new Date(d.t * 1000).toISOString().slice(0, 10) }));
   drawChart(daily, s.capital);
 
-  $('optimizer').querySelector('tbody').innerHTML = data.optimizer.map((o, i) =>
-    `<tr class="${i === 0 ? 'best' : ''}"><td>${o.label} ($${fmtNum(o.lower)} – $${fmtNum(o.upper)})</td>` +
-    `<td>${fmtPct(o.netReturnPct)}</td><td>${fmtUsd(o.feesEarned)}</td>` +
-    `<td>${fmtUsd(o.impermanentLoss)}</td><td>${o.timeInRangePct.toFixed(1)}%</td>` +
-    `<td>${o.maxDrawdownPct.toFixed(1)}%</td></tr>`).join('');
+  lastOptimizer = { results: data.optimizer, meta: data.optimizerMeta };
+  optimizerExpanded = false;
+  renderOptimizer();
 
   $('assumptions').innerHTML =
     data.assumptions.map((a) => `<li>${a}</li>`).join('') +
@@ -189,6 +210,10 @@ $('load-search').addEventListener('click', () => {
 });
 $('share-mode').addEventListener('change', () => {
   $('share-pct-wrap').hidden = $('share-mode').value !== 'manual';
+});
+$('optimizer-toggle').addEventListener('click', () => {
+  optimizerExpanded = !optimizerExpanded;
+  renderOptimizer();
 });
 $('run').addEventListener('click', runBacktest);
 

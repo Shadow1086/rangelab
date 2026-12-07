@@ -99,9 +99,14 @@ function poolFeeApr(volume24hUsd, feeTier, tvlUsd) {
  * @param {number} opts.upperPb range upper bound (price)
  * @param {number} opts.feeTier e.g. 0.0025 for 0.25%
  * @param {number} opts.share our share of in-range liquidity, 0..1
+ * @param {number} [opts.windowDays] requested window in calendar days; when
+ *   given, summary.days reports it, otherwise the span of the series.
+ *   summary.points always reports the number of candles (e.g. ~2,160 for
+ *   90 days of hourly data). timeInRangePct is the fraction of *candles*
+ *   in range.
  * @returns {{summary:Object, daily:Object[]}}
  */
-function simulate({ days, capital, lowerPa, upperPb, feeTier, share }) {
+function simulate({ days, capital, lowerPa, upperPb, feeTier, share, windowDays }) {
   if (!days || days.length < 2) throw new Error('Need at least 2 days of price data');
   const P0 = days[0].close;
   const L = liquidityForCapital(capital, P0, lowerPa, upperPb);
@@ -148,8 +153,10 @@ function simulate({ days, capital, lowerPa, upperPb, feeTier, share }) {
   const last = daily[daily.length - 1];
   const netPnl = last.equity - capital;
   const il = last.positionValue - last.hodlValue; // impermanent loss, ex-fees
+  const spanDays = (last.t - days[0].t) / 86400;
   const summary = {
-    days: days.length,
+    days: windowDays || Math.max(1, Math.round(spanDays)),
+    points: days.length,
     startDate: new Date(days[0].t * 1000).toISOString().slice(0, 10),
     endDate: new Date(last.t * 1000).toISOString().slice(0, 10),
     entryPrice: P0,

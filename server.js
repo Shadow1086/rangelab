@@ -153,16 +153,35 @@ async function getPoolOhlcv(poolAddress, days) {
   const key = `ohlcv:${poolAddress}:${days}`;
   const hit = cacheGet(key);
   if (hit) return hit;
-  const limit = Math.min(1000, Math.max(days, 7));
-  const d = await cgFetch(
-    `${ONCHAIN_BASE}/networks/solana/pools/${poolAddress}/ohlcv/day?aggregate=1&limit=${limit}`,
-  );
-  const rows = (d.data.attributes.ohlcv_list || [])
-    .map((r) => ({ t: r[0], close: r[4], volume: r[5] || 0 }))
-    .filter((r) => Number.isFinite(r.close) && r.close > 0)
-    .sort((a, b) => a.t - b.t);
-  cacheSet(key, rows, 10 * 60_000);
-  return rows;
+  // Hourly candles (1h timeframe): in-range status, fees and drawdown are
+  // judged per hour, not per daily close. One page holds at most 1000
+  // candles, so paginate with before_timestamp (the boundary candle is
+  // inclusive, hence the dedupe by timestamp). 90 days needs 2,160 candles
+  // = 3 pages; 30 days fits in one. Guard caps the loop for very long windows.
+  const want = days * 24;
+  const byTs = new Map();
+  let before = null;
+  let guard = 0;
+  while (byTs.size < want && guard < 10) {
+    guard += 1;
+    const qs = `aggregate=1&limit=1000${before ? `&before_timestamp=${before}` : ''}`;
+    const d = await cgFetch(
+      `${ONCHAIN_BASE}/networks/solana/pools/${poolAddress}/ohlcv/hour?${qs}`,
+    );
+    const batch = (d.data.attributes.ohlcv_list || [])
+      .map((r) => ({ t: r[0], close: r[4], volume: r[5] || 0 }))
+      .filter((r) => Number.isFinite(r.close) && r.close > 0);
+    if (!batch.length) break;
+    for (const r of batch) byTs.set(r.t, r);
+    const oldest = Math.min(...batch.map((r) => r.t));
+    if (batch.length < 1000) break; // last page
+    if (before === oldest) break; // no-progress guard
+    before = oldest;
+  }
+  const rows = [...byTs.values()].sort((a, b) => a.t - b.t);
+  const trimmed = rows.length > want ? rows.slice(rows.length - want) : rows;
+  cacheSet(key, trimmed, 10 * 60_000);
+  return trimmed;
 }
 
 async function getMarketChart(coingeckoId, days) {
@@ -295,8 +314,9 @@ const server = http.createServer(async (req, res) => {
         series = mc.map((r) => ({ ...r, volume: flatVol }));
         dataSource = 'market_chart_fallback';
       }
-      // Trim to the requested window (newest `days` rows).
-      if (series.length > days) series = series.slice(series.length - days);
+      // Trim to the requested window (newest `days` days of candles).
+      const maxPoints = days * 24;
+      if (series.length > maxPoints) series = series.slice(series.length - maxPoints);
 
       const P0 = series[0].close;
       const Pa = P0 * (1 - lowerPct / 100);
@@ -323,6 +343,7 @@ const server = http.createServer(async (req, res) => {
 
       const { summary, daily } = simulate({
         days: series, capital, lowerPa: Pa, upperPb: Pb, feeTier, share,
+        windowDays: days,
       });
       // Optimizer: 42 width combinations; in auto mode each width recomputes
       // its own share from its own L vs the pool's active L (see clmm.js).
@@ -348,7 +369,7 @@ const server = http.createServer(async (req, res) => {
         })),
         assumptions: [
           'Quote token (USDC/USDT) is treated as $1.',
-          'Fees = daily pool volume x fee tier x your share of in-range liquidity. ' +
+          'Fees = pool volume in each in-range hour x fee tier x your share of in-range liquidity. ' +
             'This is an ESTIMATE: real fee accrual depends on tick-level volume and the ' +
             'actual active liquidity in your range, which the public API does not expose. ' +
             'Active pool liquidity is estimated from TVL assuming aggregate LPs are ' +
@@ -356,7 +377,7 @@ const server = http.createServer(async (req, res) => {
             'would overstate your fee share ~10x. Adjust the concentration or set a manual share.',
           'Implied gross pool fee APR right now: ' + (impliedApr * 100).toFixed(0) +
             '% (24h volume x fee tier x 365 / TVL) — a sanity check on the fee environment.',
-          'In-range status is judged on the daily close price.',
+          'Price history is hourly (1h pool candles); in-range status, fees and drawdown are judged per hour, not per daily close.',
           'Range optimizer tests 42 width combinations (down 2–60% x up 2–100%) and ' +
             'recomputes your liquidity share for each width from the pool TVL: the same ' +
             'capital buys more liquidity in a narrow range, so it earns a bigger fee ' +

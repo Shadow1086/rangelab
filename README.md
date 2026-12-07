@@ -26,8 +26,8 @@ node verify.js          # starts the server, runs a 90-day Orca SOL/USDC backtes
 1. **Pool picker** — three verified SOL/USDC presets (Orca, Raydium), a pool search
    (GeckoTerminal `search/pools`), or any Solana pool address.
 2. **Live pool snapshot** — price, TVL, 24h volume, DEX, creation date.
-3. **Backtest** — real daily price + volume from the pool's own OHLCV
-   (`/networks/solana/pools/{address}/ohlcv/day`), simulated with exact CLMM math
+3. **Backtest** — real hourly price + volume from the pool's own OHLCV
+   (`/networks/solana/pools/{address}/ohlcv/hour`, paginated), simulated with exact CLMM math
    (Uniswap v3 / Orca Whirlpool formulas). Outputs: net return, fees earned
    (estimate), impermanent loss vs HODL, time in range, max drawdown, equity curve.
 4. **Range optimizer** — same capital and window, 42 width combinations
@@ -36,8 +36,8 @@ node verify.js          # starts the server, runs a 90-day Orca SOL/USDC backtes
    L: the same capital buys more liquidity in a narrow range, so it earns a bigger
    fee share while in range. The table shows the best 8 with a toggle for all 42,
    plus the best/worst summary. On the verified Orca SOL/USDC 90-day window the
-   best was an asymmetric −2%/+5% range at +120.0% net, and even the worst of the
-   42 widths returned +10.0%.
+   best was a ±2% range at +171.7% net, and even the worst of the
+   42 widths returned +8.7%.
 
 ## Data & API keys
 
@@ -61,13 +61,13 @@ COINGECKO_BASE_URL=http://127.0.0.1:3101/api/v3 node server.js
 
 Verified 2026-12-07: the key answers on the Pro host, and a backtest through the
 proxy reproduces the keyless verified numbers (Orca SOL/USDC, $10k, ±20%, 90d:
-net +59.4%, fees ≈ $9,410, HODL −17.5%).
+net +61.9%, fees ≈ $9,680, HODL −17.6%).
 
 Endpoints used (all verified live, 2026-12-07, no key):
 - `GET /api/v3/ping`, `/coins/{id}/market_chart` (fallback price source),
   `/coins/{id}/ohlc`
 - `GET /api/v2/networks/solana/pools/{address}` (snapshot: price, TVL, volume),
-  `/networks/solana/pools/{address}/ohlcv/day` (price + volume history),
+  `/networks/solana/pools/{address}/ohlcv/hour` (price + volume history, hourly),
   `/search/pools?query=…&network=solana`, `/networks/solana/tokens/{address}?include=top_pools`
 
 ## Assumptions — read before trusting the numbers

@@ -69,11 +69,10 @@ async function get(p, timeoutMs = 60000) {
       `best ${bt.optimizerMeta.best.label} ${bt.optimizerMeta.best.netReturnPct.toFixed(2)}% · ` +
       `worst ${bt.optimizerMeta.worst.label} ${bt.optimizerMeta.worst.netReturnPct.toFixed(2)}%`);
     console.log('dataSource  :', bt.dataSource);
-    console.log('daily rows  :', bt.daily.length);
+    console.log('daily rows  :', bt.daily.length, `(points: ${s.points}, hourly candles)`);
 
     // Sanity assertions (fail loudly instead of silently passing).
     const assert = (cond, msg) => { if (!cond) fail('assertion failed: ' + msg); };
-    assert(s.days >= 80, 'expected ~90 days of history');
     assert(Number.isFinite(s.netReturnPct), 'netReturnPct must be finite');
     assert(s.feesEarned >= 0, 'fees must be >= 0');
     assert(bt.optimizer.length === 42, 'optimizer must test 42 ranges');
@@ -87,7 +86,9 @@ async function get(p, timeoutMs = 60000) {
     assert(Math.max(...shares) > Math.min(...shares) * 2, 'per-width share must vary');
     assert(bt.optimizer.every((o, i, a) => i === 0 || o.netReturnPct <= a[i - 1].netReturnPct),
       'optimizer rows must be ranked best-first');
-    assert(bt.daily.length === s.days, 'daily rows must match summary days');
+    assert(bt.daily.length === s.points, 'daily rows must match summary points');
+    assert(s.points >= s.days * 20, 'hourly series must have ~24 points per day');
+    assert(s.days >= 80 && s.days <= 100, 'expected a ~90-day window');
     assert(bt.dataSource === 'pool-ohlcv', 'expected pool OHLCV as the data source');
     // Sanity band: a 90-day LP backtest on this pair must not print fantasy
     // numbers. (The first version of the fee model overstated fee share ~10x

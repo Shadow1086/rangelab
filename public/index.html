@@ -79,6 +79,7 @@
     Concentration tells the fee model how tightly other LPs cluster around the price;
     tighter concentration means more active liquidity and a smaller fee share for you.</p>
     <button id="run" type="button" class="primary">Run backtest</button>
+    <button id="compare" type="button">Compare 3 pools</button>
     <span id="status" class="status"></span>
   </section>
 
@@ -99,6 +100,18 @@
     <p><button id="optimizer-toggle" type="button" hidden>Show all ranges</button></p>
     <h3>Assumptions — read before trusting the numbers</h3>
     <ul id="assumptions" class="assumptions"></ul>
+  </section>
+
+  <section class="card" id="compare-results" hidden>
+    <h2>4 · Pool comparison — same capital, range, window &amp; fee tier <span id="compare-meta" class="meta"></span></h2>
+    <p id="compare-best" class="best-note"></p>
+    <table id="compare-table">
+      <thead><tr id="compare-head"></tr></thead>
+      <tbody id="compare-body"></tbody>
+    </table>
+    <p class="hint">Same simulate() math as the single-pool backtest, run once per preset
+    pool with the same inputs; each pool's fee share is computed from its own TVL.
+    Best pool = highest net return for the tested range.</p>
   </section>
 </main>
 

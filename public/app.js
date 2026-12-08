@@ -215,6 +215,68 @@ $('optimizer-toggle').addEventListener('click', () => {
   optimizerExpanded = !optimizerExpanded;
   renderOptimizer();
 });
+async function runCompare() {
+  if (!currentPool) { setStatus('Load a pool first.', true); return; }
+  const btn = $('compare');
+  btn.disabled = true;
+  setStatus('Comparing pools — fetching real CoinGecko data for all 3 presets…');
+  try {
+    const q = new URLSearchParams({
+      capital: $('capital').value,
+      lowerPct: $('lower-pct').value,
+      upperPct: $('upper-pct').value,
+      days: $('days').value,
+      feeTier: $('fee-tier').value,
+      concentrationPct: $('concentration-pct').value,
+      shareMode: $('share-mode').value,
+      sharePct: $('share-pct').value,
+    });
+    const data = await api('/api/compare?' + q.toString());
+    renderCompare(data);
+    setStatus('Done.');
+  } catch (e) {
+    setStatus('Compare failed: ' + e.message, true);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
+function renderCompare(data) {
+  const pools = data.pools;
+  $('compare-results').hidden = false;
+  $('compare-meta').textContent =
+    `· $${fmtNum(data.params.capital)} · ±${data.params.lowerPct}% / +${data.params.upperPct}% · ` +
+    `${data.params.days} days · fee tier ${(data.params.feeTier * 100).toFixed(2)}%`;
+  const best = pools[0];
+  $('compare-best').innerHTML =
+    `Best pool for this range: <b>${best.label}</b> — net ` +
+    `<b>${fmtPct(best.summary.netReturnPct)}</b> (${fmtUsd(best.summary.netPnl)})`;
+  $('compare-head').innerHTML = '<th>Metric</th>' + pools.map((p) =>
+    `<th class="${p.best ? 'best-col' : ''}">${p.label}${p.best ? ' ★ Best' : ''}</th>`).join('');
+  const rows = [
+    ['Net return', (s) => fmtPct(s.netReturnPct), (s) => s.netReturnPct >= 0 ? 'good' : 'bad'],
+    ['Net P&L', (s) => fmtUsd(s.netPnl), (s) => s.netPnl >= 0 ? 'good' : 'bad'],
+    ['Fees earned (est.)', (s) => fmtUsd(s.feesEarned)],
+    ['Impermanent loss', (s) => fmtUsd(s.impermanentLoss), (s) => s.impermanentLoss < 0 ? 'bad' : 'good'],
+    ['HODL return', (s) => fmtPct(s.hodlReturnPct)],
+    ['LP vs HODL', (s) => fmtPct(s.vsHodlPct), (s) => s.vsHodlPct >= 0 ? 'good' : 'bad'],
+    ['Time in range', (s) => s.timeInRangePct.toFixed(1) + '%'],
+    ['Max drawdown', (s) => s.maxDrawdownPct.toFixed(1) + '%'],
+    ['Pool fee APR now', (s, p) => (p.impliedPoolFeeApr * 100).toFixed(0) + '%'],
+    ['Your liquidity share', (s) => (s.share * 100).toFixed(3) + '%'],
+    ['Entry price', (s) => '$' + fmtNum(s.entryPrice)],
+    ['Window', (s) => `${s.startDate} → ${s.endDate}`],
+  ];
+  $('compare-body').innerHTML = rows.map(([label, fmt, cls]) =>
+    `<tr><td>${label}</td>` + pools.map((p) => {
+      const c = cls ? cls(p.summary, p) : '';
+      const bestCol = p.best ? ' best-col' : '';
+      return `<td class="${c}${bestCol}">${fmt(p.summary, p)}</td>`;
+    }).join('') + '</tr>').join('');
+  $('compare-results').scrollIntoView({ behavior: 'smooth' });
+}
+
 $('run').addEventListener('click', runBacktest);
+$('compare').addEventListener('click', runCompare);
 
 init();

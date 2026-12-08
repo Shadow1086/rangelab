@@ -95,6 +95,46 @@ async function get(p, timeoutMs = 60000) {
     // and printed +936%; the concentrated-liquidity fix must hold.)
     assert(Math.abs(s.netReturnPct) < 300, `netReturnPct ${s.netReturnPct}% outside sanity band`);
     assert(s.feesEarned < s.capital * 3, 'fees earned implausibly large vs capital');
+    // --- multi-pool compare: same params, 3 presets, ranked best-first ---
+    const cmp = await get('/api/compare?capital=10000&lowerPct=20&upperPct=20&days=90&feeTier=0.0025&shareMode=auto', 180000);
+    console.log('--- compare: 3 preset pools, same $10,000 / ±20% / 90d / 0.25% ---');
+    for (const p of cmp.pools) {
+      const s2 = p.summary;
+      console.log(`  ${p.id.padEnd(18)} net ${s2.netReturnPct.toFixed(2)}%  PnL $${s2.netPnl.toFixed(2)}  ` +
+        `fees $${s2.feesEarned.toFixed(2)}  IL $${s2.impermanentLoss.toFixed(2)}  ` +
+        `HODL ${s2.hodlReturnPct.toFixed(2)}%  in-range ${s2.timeInRangePct.toFixed(1)}%  ` +
+        `maxDD ${s2.maxDrawdownPct.toFixed(1)}%${p.best ? '  ★ BEST' : ''}`);
+    }
+    console.log('bestPoolId  :', cmp.bestPoolId);
+    assert(cmp.pools.length === 3, 'compare must return 3 pools');
+    assert(cmp.pools.map((p) => p.id).sort().join(',') ===
+      ['sol-usdc-orca', 'sol-usdc-orca-2', 'sol-usdc-raydium'].sort().join(','),
+      'compare must cover the 3 presets');
+    assert(cmp.pools.every((p) => p.dataSource === 'pool-ohlcv'), 'compare pools must use pool OHLCV');
+    assert(cmp.bestPoolId === cmp.pools[0].id, 'bestPoolId must be the first (best) pool');
+    assert(cmp.pools[0].best === true && cmp.pools.slice(1).every((p) => p.best === false),
+      'exactly one pool must be flagged best');
+    assert(cmp.pools.every((p, i, a) => i === 0 || p.summary.netReturnPct <= a[i - 1].summary.netReturnPct),
+      'compare pools must be ranked best-first by net return');
+    // Consistency: the Orca pool in compare must reproduce the single backtest
+    // above (same params, same cached series, same simulate()).
+    const orca = cmp.pools.find((p) => p.id === 'sol-usdc-orca');
+    assert(orca, 'compare must include sol-usdc-orca');
+    const eq = (a, b, name) => assert(Math.abs(a - b) < 1e-9,
+      `compare Orca ${name} must match single backtest (${a} vs ${b})`);
+    eq(orca.summary.netReturnPct, s.netReturnPct, 'netReturnPct');
+    eq(orca.summary.netPnl, s.netPnl, 'netPnl');
+    eq(orca.summary.feesEarned, s.feesEarned, 'feesEarned');
+    eq(orca.summary.impermanentLoss, s.impermanentLoss, 'impermanentLoss');
+    eq(orca.summary.hodlReturnPct, s.hodlReturnPct, 'hodlReturnPct');
+    eq(orca.summary.timeInRangePct, s.timeInRangePct, 'timeInRangePct');
+    eq(orca.summary.maxDrawdownPct, s.maxDrawdownPct, 'maxDrawdownPct');
+    eq(orca.summary.share, s.share, 'share');
+    for (const p of cmp.pools) {
+      assert(Number.isFinite(p.summary.netReturnPct), 'compare netReturnPct must be finite');
+      assert(Math.abs(p.summary.netReturnPct) < 300, `compare ${p.id} netReturnPct outside sanity band`);
+      assert(p.summary.feesEarned < p.summary.capital * 3, `compare ${p.id} fees implausibly large`);
+    }
     console.log('VERIFY: PASS');
     server.kill();
     process.exit(0);

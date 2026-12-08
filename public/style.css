@@ -52,6 +52,10 @@ table { width: 100%; border-collapse: collapse; font-size: 14px; }
 th, td { padding: 8px 6px; border-bottom: 1px solid #eef1f4; text-align: right; }
 th:first-child, td:first-child { text-align: left; }
 tbody tr.best td { font-weight: 700; background: #eaf6ef; }
+.best-note { font-size: 15px; background: #eaf6ef; border-radius: 8px; padding: 10px 12px; }
+.best-note b { color: #0b5f3c; }
+#compare-table th.best-col, #compare-table td.best-col { background: #eaf6ef; }
+#compare-table th.best-col { color: #0b5f3c; }
 .assumptions { font-size: 13px; color: #475467; }
 .assumptions li { margin-bottom: 4px; }
 footer { text-align: center; color: #667085; font-size: 13px; padding: 0 16px 24px; }

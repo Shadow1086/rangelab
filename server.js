@@ -252,6 +252,128 @@ function parseQuery(req) {
   return new URL(req.url, `http://${req.headers.host || 'localhost'}`);
 }
 
+// Shared query parsing for /api/backtest and /api/compare (same params:
+// capital, range, window, fee tier, concentration, share mode).
+function readBacktestParams(p) {
+  const capital = parseFloat(p.get('capital') || '10000');
+  const lowerPct = parseFloat(p.get('lowerPct') || '20');
+  const upperPct = parseFloat(p.get('upperPct') || '20');
+  const days = Math.min(365, Math.max(7, parseInt(p.get('days') || '90', 10)));
+  const feeTier = parseFloat(p.get('feeTier') || '0.0025');
+  const concentrationPct = Math.min(90, Math.max(1, parseFloat(p.get('concentrationPct') || '20')));
+  const shareMode = p.get('shareMode') || 'auto';
+  const sharePct = parseFloat(p.get('sharePct') || '0');
+  if (!(capital > 0)) {
+    const e = new Error('capital must be > 0'); e.status = 400; throw e;
+  }
+  if (!(lowerPct > 0 && lowerPct < 95 && upperPct > 0 && upperPct < 500)) {
+    const e = new Error('lowerPct/upperPct out of range'); e.status = 400; throw e;
+  }
+  return { capital, lowerPct, upperPct, days, feeTier, concentrationPct, shareMode, sharePct };
+}
+
+// Run one pool's full backtest pipeline: snapshot + hourly OHLCV (or the
+// market_chart fallback), share from TVL (or manual), simulate() and — unless
+// skipped — the 42-width optimizer. All math lives in clmm.js and is shared
+// by /api/backtest and /api/compare, so the two endpoints agree exactly.
+async function runBacktestForPool(poolAddress, p, { includeOptimizer = true } = {}) {
+  const preset = PRESETS.find((x) => x.poolAddress === poolAddress);
+
+  const snap = await getPoolSnapshot(poolAddress);
+  let series = await getPoolOhlcv(poolAddress, p.days);
+  let dataSource = 'pool-ohlcv';
+  if (series.length < 7) {
+    // Fallback: CoinGecko market_chart prices + flat volume from the pool's 24h volume.
+    const mc = await getMarketChart((preset && preset.baseCoingeckoId) || 'solana', p.days);
+    if (mc.length < 7) {
+      const e = new Error('Not enough price history available for this pool');
+      e.status = 502;
+      throw e;
+    }
+    const flatVol = (snap.volume24hUsd || 0);
+    series = mc.map((r) => ({ ...r, volume: flatVol }));
+    dataSource = 'market_chart_fallback';
+  }
+  // Trim to the requested window (newest `days` days of candles).
+  const maxPoints = p.days * 24;
+  if (series.length > maxPoints) series = series.slice(series.length - maxPoints);
+
+  const P0 = series[0].close;
+  const Pa = P0 * (1 - p.lowerPct / 100);
+  const Pb = P0 * (1 + p.upperPct / 100);
+  const L = liquidityForCapital(p.capital, P0, Pa, Pb);
+  let share;
+  let shareNote;
+  let poolLiquidity = 0;
+  if (p.shareMode === 'manual' && p.sharePct > 0) {
+    share = Math.min(1, p.sharePct / 100);
+    shareNote = `Manual override: ${p.sharePct}% of in-range liquidity.`;
+  } else {
+    // Active pool liquidity is estimated from TVL assuming aggregate LPs are
+    // concentrated in a +/-concentrationPct% band around the current price.
+    // A full-range estimate would overstate fee share ~10x (see clmm.js).
+    const Lpool = poolLiquidityFromTvl(snap.reserveInUsd, snap.baseTokenPriceUsd || P0, p.concentrationPct);
+    poolLiquidity = Lpool;
+    share = Lpool > 0 ? L / (L + Lpool) : 0;
+    shareNote = `Auto from pool TVL: your L=${L.toFixed(1)} vs active pool L≈${Lpool.toFixed(0)} ` +
+      `(TVL $${Math.round(snap.reserveInUsd || 0).toLocaleString('en-US')}, aggregate LPs assumed ` +
+      `concentrated ±${p.concentrationPct}% around the price).`;
+  }
+  const impliedApr = poolFeeApr(snap.volume24hUsd, p.feeTier, snap.reserveInUsd);
+
+  const { summary, daily } = simulate({
+    days: series, capital: p.capital, lowerPa: Pa, upperPb: Pb, feeTier: p.feeTier, share,
+    windowDays: p.days,
+  });
+  // Optimizer: 42 width combinations; in auto mode each width recomputes
+  // its own share from its own L vs the pool's active L (see clmm.js).
+  // In manual mode the same user-set share applies to every width.
+  let optimizer = null;
+  let optimizerMeta = null;
+  if (includeOptimizer) {
+    ({ results: optimizer, meta: optimizerMeta } = optimizeRanges({
+      days: series, capital: p.capital, feeTier: p.feeTier, share, poolLiquidity,
+    }));
+  }
+  return {
+    pool: snap,
+    dataSource,
+    params: {
+      poolAddress, capital: p.capital, lowerPct: p.lowerPct, upperPct: p.upperPct,
+      days: p.days, feeTier: p.feeTier, concentrationPct: p.concentrationPct,
+      shareMode: p.shareMode, share, shareNote, impliedPoolFeeApr: impliedApr,
+      rangeLower: Pa, rangeUpper: Pb, entryPrice: P0,
+    },
+    summary,
+    optimizer,
+    optimizerMeta,
+    daily: daily.map((d) => ({
+      t: d.t, price: d.price, volume: d.volume, inRange: d.inRange,
+      positionValue: d.positionValue, hodlValue: d.hodlValue,
+      feesToday: d.feesToday, cumFees: d.cumFees, equity: d.equity,
+    })),
+    assumptions: [
+      'Quote token (USDC/USDT) is treated as $1.',
+      'Fees = pool volume in each in-range hour x fee tier x your share of in-range liquidity. ' +
+        'This is an ESTIMATE: real fee accrual depends on tick-level volume and the ' +
+        'actual active liquidity in your range, which the public API does not expose. ' +
+        'Active pool liquidity is estimated from TVL assuming aggregate LPs are ' +
+        'concentrated ±' + p.concentrationPct + '% around the price; a full-range estimate ' +
+        'would overstate your fee share ~10x. Adjust the concentration or set a manual share.',
+      'Implied gross pool fee APR right now: ' + (impliedApr * 100).toFixed(0) +
+        '% (24h volume x fee tier x 365 / TVL) — a sanity check on the fee environment.',
+      'Price history is hourly (1h pool candles); in-range status, fees and drawdown are judged per hour, not per daily close.',
+      'Range optimizer tests 42 width combinations (down 2–60% x up 2–100%) and ' +
+        'recomputes your liquidity share for each width from the pool TVL: the same ' +
+        'capital buys more liquidity in a narrow range, so it earns a bigger fee ' +
+        'share while in range. In manual-share mode the same share is applied to ' +
+        'every width.',
+      'Fees are assumed collected (not compounded) and added to equity.',
+      'Past performance does not predict future returns. Not financial advice.',
+    ],
+  };
+}
+
 const server = http.createServer(async (req, res) => {
   try {
     const url = parseQuery(req);
@@ -286,107 +408,47 @@ const server = http.createServer(async (req, res) => {
     }
 
     if (req.method === 'GET' && pathname === '/api/backtest') {
-      const p = url.searchParams;
-      const poolAddress = (p.get('pool') || '').trim();
-      const capital = parseFloat(p.get('capital') || '10000');
-      const lowerPct = parseFloat(p.get('lowerPct') || '20');
-      const upperPct = parseFloat(p.get('upperPct') || '20');
-      const days = Math.min(365, Math.max(7, parseInt(p.get('days') || '90', 10)));
-      const feeTier = parseFloat(p.get('feeTier') || '0.0025');
-      const concentrationPct = Math.min(90, Math.max(1, parseFloat(p.get('concentrationPct') || '20')));
-      const shareMode = p.get('shareMode') || 'auto';
-      const sharePct = parseFloat(p.get('sharePct') || '0');
+      const poolAddress = (url.searchParams.get('pool') || '').trim();
       if (!poolAddress) return sendJson(res, 400, { error: 'Missing ?pool=<solana pool address>' });
-      if (!(capital > 0)) return sendJson(res, 400, { error: 'capital must be > 0' });
-      if (!(lowerPct > 0 && lowerPct < 95 && upperPct > 0 && upperPct < 500)) {
-        return sendJson(res, 400, { error: 'lowerPct/upperPct out of range' });
+      try {
+        const params = readBacktestParams(url.searchParams);
+        const result = await runBacktestForPool(poolAddress, params);
+        return sendJson(res, 200, result);
+      } catch (err) {
+        return sendJson(res, err.status || 500, { error: String(err && err.message ? err.message : err) });
       }
-      const preset = PRESETS.find((x) => x.poolAddress === poolAddress);
+    }
 
-      const snap = await getPoolSnapshot(poolAddress);
-      let series = await getPoolOhlcv(poolAddress, days);
-      let dataSource = 'pool-ohlcv';
-      if (series.length < 7) {
-        // Fallback: CoinGecko market_chart prices + flat volume from the pool's 24h volume.
-        const mc = await getMarketChart((preset && preset.baseCoingeckoId) || 'solana', days);
-        if (mc.length < 7) return sendJson(res, 502, { error: 'Not enough price history available for this pool' });
-        const flatVol = (snap.volume24hUsd || 0);
-        series = mc.map((r) => ({ ...r, volume: flatVol }));
-        dataSource = 'market_chart_fallback';
+    if (req.method === 'GET' && pathname === '/api/compare') {
+      try {
+        const params = readBacktestParams(url.searchParams);
+        const pools = [];
+        // Sequential: keyless pacing is per-host and not concurrency-safe,
+        // so one pool at a time keeps upstream calls inside the rate limit.
+        for (const preset of PRESETS) {
+          const r = await runBacktestForPool(preset.poolAddress, params, { includeOptimizer: false });
+          pools.push({
+            id: preset.id,
+            label: preset.label,
+            poolAddress: preset.poolAddress,
+            pool: r.pool,
+            dataSource: r.dataSource,
+            summary: r.summary,
+            shareNote: r.params.shareNote,
+            impliedPoolFeeApr: r.params.impliedPoolFeeApr,
+            best: false,
+          });
+        }
+        pools.sort((a, b) => b.summary.netReturnPct - a.summary.netReturnPct);
+        pools[0].best = true;
+        return sendJson(res, 200, {
+          params: { ...params },
+          pools,
+          bestPoolId: pools[0].id,
+        });
+      } catch (err) {
+        return sendJson(res, err.status || 500, { error: String(err && err.message ? err.message : err) });
       }
-      // Trim to the requested window (newest `days` days of candles).
-      const maxPoints = days * 24;
-      if (series.length > maxPoints) series = series.slice(series.length - maxPoints);
-
-      const P0 = series[0].close;
-      const Pa = P0 * (1 - lowerPct / 100);
-      const Pb = P0 * (1 + upperPct / 100);
-      const L = liquidityForCapital(capital, P0, Pa, Pb);
-      let share;
-      let shareNote;
-      let poolLiquidity = 0;
-      if (shareMode === 'manual' && sharePct > 0) {
-        share = Math.min(1, sharePct / 100);
-        shareNote = `Manual override: ${sharePct}% of in-range liquidity.`;
-      } else {
-        // Active pool liquidity is estimated from TVL assuming aggregate LPs are
-        // concentrated in a +/-concentrationPct% band around the current price.
-        // A full-range estimate would overstate fee share ~10x (see clmm.js).
-        const Lpool = poolLiquidityFromTvl(snap.reserveInUsd, snap.baseTokenPriceUsd || P0, concentrationPct);
-        poolLiquidity = Lpool;
-        share = Lpool > 0 ? L / (L + Lpool) : 0;
-        shareNote = `Auto from pool TVL: your L=${L.toFixed(1)} vs active pool L≈${Lpool.toFixed(0)} ` +
-          `(TVL $${Math.round(snap.reserveInUsd || 0).toLocaleString('en-US')}, aggregate LPs assumed ` +
-          `concentrated ±${concentrationPct}% around the price).`;
-      }
-      const impliedApr = poolFeeApr(snap.volume24hUsd, feeTier, snap.reserveInUsd);
-
-      const { summary, daily } = simulate({
-        days: series, capital, lowerPa: Pa, upperPb: Pb, feeTier, share,
-        windowDays: days,
-      });
-      // Optimizer: 42 width combinations; in auto mode each width recomputes
-      // its own share from its own L vs the pool's active L (see clmm.js).
-      // In manual mode the same user-set share applies to every width.
-      const { results: optimizer, meta: optimizerMeta } = optimizeRanges({
-        days: series, capital, feeTier, share, poolLiquidity,
-      });
-      return sendJson(res, 200, {
-        pool: snap,
-        dataSource,
-        params: {
-          poolAddress, capital, lowerPct, upperPct, days, feeTier, concentrationPct,
-          shareMode, share, shareNote, impliedPoolFeeApr: impliedApr,
-          rangeLower: Pa, rangeUpper: Pb, entryPrice: P0,
-        },
-        summary,
-        optimizer,
-        optimizerMeta,
-        daily: daily.map((d) => ({
-          t: d.t, price: d.price, volume: d.volume, inRange: d.inRange,
-          positionValue: d.positionValue, hodlValue: d.hodlValue,
-          feesToday: d.feesToday, cumFees: d.cumFees, equity: d.equity,
-        })),
-        assumptions: [
-          'Quote token (USDC/USDT) is treated as $1.',
-          'Fees = pool volume in each in-range hour x fee tier x your share of in-range liquidity. ' +
-            'This is an ESTIMATE: real fee accrual depends on tick-level volume and the ' +
-            'actual active liquidity in your range, which the public API does not expose. ' +
-            'Active pool liquidity is estimated from TVL assuming aggregate LPs are ' +
-            'concentrated ±' + concentrationPct + '% around the price; a full-range estimate ' +
-            'would overstate your fee share ~10x. Adjust the concentration or set a manual share.',
-          'Implied gross pool fee APR right now: ' + (impliedApr * 100).toFixed(0) +
-            '% (24h volume x fee tier x 365 / TVL) — a sanity check on the fee environment.',
-          'Price history is hourly (1h pool candles); in-range status, fees and drawdown are judged per hour, not per daily close.',
-          'Range optimizer tests 42 width combinations (down 2–60% x up 2–100%) and ' +
-            'recomputes your liquidity share for each width from the pool TVL: the same ' +
-            'capital buys more liquidity in a narrow range, so it earns a bigger fee ' +
-            'share while in range. In manual-share mode the same share is applied to ' +
-            'every width.',
-          'Fees are assumed collected (not compounded) and added to equity.',
-          'Past performance does not predict future returns. Not financial advice.',
-        ],
-      });
     }
 
     // Static files.

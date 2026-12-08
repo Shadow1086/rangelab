@@ -38,6 +38,12 @@ node verify.js          # starts the server, runs a 90-day Orca SOL/USDC backtes
    plus the best/worst summary. On the verified Orca SOL/USDC 90-day window the
    best was a ±2% range at +171.7% net, and even the worst of the
    42 widths returned +8.7%.
+5. **Pool comparison** — one click runs the same capital, range, window and fee
+   tier on all three presets and ranks them side by side (net return, net P&L,
+   fees, IL, HODL return, time in range, max drawdown), flagging the best pool.
+   Same `simulate()` math as the single backtest, so each pool's numbers match
+   its own backtest exactly. API: `GET /api/compare` (same params as
+   `/api/backtest`, without `pool`).
 
 ## Data & API keys
 
@@ -87,7 +93,8 @@ Endpoints used (all verified live, 2026-12-07, no key):
 ## Judging criteria — how this maps
 
 - **Usefulness:** LP range-picking is the decision every Solana LP gets wrong most;
-  the tool answers "which range, and what would it have earned" in one screen.
+  the tool answers "which range, and what would it have earned" in one screen,
+  and the pool comparison answers the follow-up "which pool" on the same inputs.
 - **CoinGecko data at work:** every number comes from CoinGecko — pool snapshot,
   pool OHLCV (price + volume), market_chart fallback. No invented data.
 - **Execution:** zero-dependency Node app; `node server.js` and it runs; README
